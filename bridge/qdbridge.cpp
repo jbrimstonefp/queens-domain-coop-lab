@@ -851,6 +851,19 @@ public:
                 std::snprintf(buf, sizeof buf, "%.0f %.0f %.0f", l.X, l.Y, l.Z);
                 return {true, buf};
             }
+            // GUIDs: an actor's save GUIDs (spawners keep their kill count under GUIDs[0]), as the save section shows them
+            if (var == "GUIDs.list") {
+                // GUIDs is a TArray<FGuid> Blueprint variable: find it by name and walk it
+                for (SDK::UStruct* st = a->Class; st; st = st->SuperStruct)
+                    for (SDK::FField* f = st->ChildProperties; f; f = f->Next)
+                        if (f->Name.ToString() == "GUIDs") {
+                            const int32_t off = static_cast<SDK::FProperty*>(f)->Offset;
+                            auto* arr = reinterpret_cast<SDK::TArray<SDK::FGuid>*>(reinterpret_cast<uint8_t*>(a) + off);
+                            for (int i = 0; i < arr->Num(); ++i) out += (i ? " " : "") + GuidStr((*arr)[i]);
+                            return {true, out};
+                        }
+                throw cb::Error(cb::errc::kInvalidParams, "no GUIDs on " + name);
+            }
             if (!ReadVar(a, var, out)) throw cb::Error(cb::errc::kInvalidParams, "no readable variable " + var + " on " + name);
             return {true, out};
         }
