@@ -21,6 +21,17 @@ EXE_REL = os.path.join("QueensDomain", "Binaries", "Win64", "QueensDomain-Win64-
 # second monitor (DISPLAY1) origin and window size / slot per copy
 MON_X, MON_Y = 1920, 0
 WIN_W, WIN_H = 800, 450
+# The owner's own setup, never in git: runner/local_settings.py may set MON = (x, y), WIN = (w, h), BEHIND = True
+# (windows stay behind every other window) and MUTED = True (no game sound and no voice chat in the copies).
+BEHIND = MUTED = False
+try:
+    import local_settings as _local
+    MON_X, MON_Y = getattr(_local, "MON", (MON_X, MON_Y))
+    WIN_W, WIN_H = getattr(_local, "WIN", (WIN_W, WIN_H))
+    BEHIND = getattr(_local, "BEHIND", False)
+    MUTED = getattr(_local, "MUTED", False)
+except ImportError:
+    pass
 SLOTS = {"A": (0, 0), "B": (1, 0), "C": (0, 1), "D": (1, 1), "E": (2, 0), "F": (3, 0), "G": (2, 1), "H": (3, 1)}
 # Parallel runs: QD_PAIR=n (0-3) runs the logical copies A and B of the scenarios on the physical copies of pair n
 # (0: A/B, 1: C/D, 2: E/F, 3: G/H), with their own bridge and co-op ports; stop() then stops only that pair.
@@ -150,7 +161,10 @@ def place_window(pid, name, wait=60):
     while time.time() < end:
         for hwnd in pid_windows(pid):
             SWP_NOACTIVATE, SWP_NOZORDER = 0x10, 0x4
-            u32.SetWindowPos(hwnd, 0, x, y, WIN_W, WIN_H, SWP_NOACTIVATE | SWP_NOZORDER)
+            if BEHIND:   # HWND_BOTTOM: behind every other window
+                u32.SetWindowPos(hwnd, 1, x, y, WIN_W, WIN_H, SWP_NOACTIVATE)
+            else:
+                u32.SetWindowPos(hwnd, 0, x, y, WIN_W, WIN_H, SWP_NOACTIVATE | SWP_NOZORDER)
             return True
         time.sleep(0.5)
     return False
@@ -173,19 +187,37 @@ def keep_logs(name):
             os.remove(os.path.join(out, x))
 
 
+def mute_voice(appdata):
+    """MUTED: voice chat off in every dev profile of a copy (it opens the owner's real speakers and microphone; the
+    game itself runs with -nosound)."""
+    base = os.path.join(appdata, "QueensDomain", "Saved", "KnightsDomain")
+    for d in [base] + [os.path.join(base, f"DevProfile{i}") for i in range(2, 5)]:
+        os.makedirs(d, exist_ok=True)
+        ini = os.path.join(d, "voice.ini")
+        lines = open(ini, encoding="utf-8").read().splitlines() if os.path.isfile(ini) else []
+        lines = [l for l in lines if not l.strip().lower().startswith("enabled")]
+        if "[voice]" not in [l.strip().lower() for l in lines]:
+            lines.insert(0, "[voice]")
+        i = [l.strip().lower() for l in lines].index("[voice]")
+        lines.insert(i + 1, "enabled=0")
+        open(ini, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+
+
 def launch(name, extra=()):
     d = copy_dir(name)
     seed_settings(name)
     exe = os.path.join(d, EXE_REL)
     x, y = window_pos(name)
     args = [exe, "QueensDomain", "-NotInstalled", "-windowed", f"-ResX={WIN_W}", f"-ResY={WIN_H}",
-            f"-WinX={x}", f"-WinY={y}", "-nosplash", *extra]
+            f"-WinX={x}", f"-WinY={y}", "-nosplash", *(["-nosound"] if MUTED else []), *extra]
     # The mod keeps its log/config/devcmd under %LOCALAPPDATA%\QueensDomain\Saved; give each copy its own so nothing
     # lands in the owner's real folder (the engine itself uses the copy's own Saved because of -NotInstalled).
     keep_logs(name)
     env = dict(os.environ)
     env["LOCALAPPDATA"] = local_appdata(name)
     os.makedirs(env["LOCALAPPDATA"], exist_ok=True)
+    if MUTED:
+        mute_voice(env["LOCALAPPDATA"])
     prev = u32.GetForegroundWindow()
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW

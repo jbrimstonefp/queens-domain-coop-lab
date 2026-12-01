@@ -9,3 +9,4 @@ __pycache__/
 *.dmp
 local/
 tools/ue/
+runner/local_settings.py
