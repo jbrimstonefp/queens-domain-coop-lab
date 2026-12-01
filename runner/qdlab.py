@@ -9,6 +9,7 @@ Only ever touches the copies under ../copies. Run with: py -3 -I runner/qdlab.py
 import ctypes
 import ctypes.wintypes as wt
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -178,10 +179,84 @@ def launch(name, extra=()):
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
     si.wShowWindow = 4   # SW_SHOWNOACTIVATE: do not take the foreground on start
-    p = subprocess.Popen(args, cwd=os.path.dirname(exe), env=env, startupinfo=si)
+    guard = guard_dll(name)
+    p = subprocess.Popen(args, cwd=os.path.dirname(exe), env=env, startupinfo=si,
+                         creationflags=CREATE_SUSPENDED if guard else 0)
+    if guard:   # loaded before the game's first line runs, so even its first window never takes the focus
+        inject_early(p.pid, guard)
+        ntdll.NtResumeProcess(wt.HANDLE(p._handle))
     place_window(p.pid, name)
     give_focus_back(prev, p.pid)
     return p.pid
+
+
+CREATE_SUSPENDED = 0x4
+GUARD_DLL = os.path.join(LAB, "bridge", "build", "Release", "labguard.dll")
+ntdll = ctypes.WinDLL("ntdll")
+ntdll.NtResumeProcess.argtypes = [wt.HANDLE]
+
+
+def guard_dll(name):
+    """labguard.dll (bridge/labguard.cpp) copied into the copy, or None: it keeps the copy from taking the owner's
+    focus, mouse and cursor. QD_LAB_GUARD=0 launches without it; before setup has built the bridge there is none."""
+    if os.environ.get("QD_LAB_GUARD") == "0":
+        return None
+    if not os.path.isfile(GUARD_DLL):
+        print(f"no {GUARD_DLL}: {name} starts without the input guard (run setup.py bridge)")
+        return None
+    dll = os.path.join(copy_dir(name), "labguard.dll")   # a copy, so the build output never stays locked
+    try:
+        shutil.copyfile(GUARD_DLL, dll)
+    except OSError:
+        pass   # a copy of this copy is still running: the dll there is the same build or close enough
+    return dll
+
+
+class THREADENTRY32(ctypes.Structure):
+    _fields_ = [("dwSize", wt.DWORD), ("cntUsage", wt.DWORD), ("th32ThreadID", wt.DWORD),
+                ("th32OwnerProcessID", wt.DWORD), ("tpBasePri", ctypes.c_long), ("tpDeltaPri", ctypes.c_long),
+                ("dwFlags", wt.DWORD)]
+
+
+def inject_early(pid, dll):
+    """Load `dll` into a process started suspended, on its own main thread: an APC queued there runs once the loader
+    has set the process up (the game's own DLLs, the mod among them, start on the main thread as always) and before
+    the game's entry point. A remote thread would do the process set-up itself, and the mod would take it for the game
+    thread."""
+    k32.OpenProcess.restype = wt.HANDLE
+    k32.VirtualAllocEx.restype = ctypes.c_void_p
+    k32.VirtualAllocEx.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_size_t, wt.DWORD, wt.DWORD]
+    k32.WriteProcessMemory.argtypes = [wt.HANDLE, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_size_t, ctypes.c_void_p]
+    k32.GetModuleHandleW.restype = ctypes.c_void_p
+    k32.GetModuleHandleW.argtypes = [wt.LPCWSTR]
+    k32.GetProcAddress.restype = ctypes.c_void_p
+    k32.GetProcAddress.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+    k32.CreateToolhelp32Snapshot.restype = wt.HANDLE
+    k32.OpenThread.restype = wt.HANDLE
+    k32.QueueUserAPC.argtypes = [ctypes.c_void_p, wt.HANDLE, ctypes.c_void_p]
+    h = k32.OpenProcess(0x1F0FFF, False, pid)
+    if not h:
+        sys.exit(f"OpenProcess failed: {ctypes.get_last_error()}")
+    buf = ctypes.create_unicode_buffer(os.path.abspath(dll))
+    mem = k32.VirtualAllocEx(h, None, ctypes.sizeof(buf), 0x3000, 0x04)
+    k32.WriteProcessMemory(h, mem, buf, ctypes.sizeof(buf), None)
+    k32.CloseHandle(h)
+    load = k32.GetProcAddress(k32.GetModuleHandleW("kernel32.dll"), b"LoadLibraryW")   # same address in every process
+    snap = k32.CreateToolhelp32Snapshot(0x4, 0)   # TH32CS_SNAPTHREAD
+    te = THREADENTRY32()
+    te.dwSize = ctypes.sizeof(te)
+    queued = False
+    ok = k32.Thread32First(snap, ctypes.byref(te))
+    while ok and not queued:
+        if te.th32OwnerProcessID == pid:   # suspended at birth: its only thread is the main one
+            th = k32.OpenThread(0x0010, False, te.th32ThreadID)   # THREAD_SET_CONTEXT
+            if th:
+                queued = bool(k32.QueueUserAPC(load, th, mem))
+                k32.CloseHandle(th)
+        ok = k32.Thread32Next(snap, ctypes.byref(te))
+    k32.CloseHandle(snap)
+    if not queued:
+        print(f"could not queue {dll} into pid {pid}: it starts without it")
 
 
 def inject(pid, dll):

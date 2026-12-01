@@ -40,6 +40,7 @@ spawners, arena doors, triggers), which the boss scenarios use for their spots.
 | `sdk/CppSDK` | Game C++ SDK from Dumper-7 (needed to build the mod and the bridge). |
 | `bridge/` | `qdbridge.dll`: our test bridge, injected into each copy. Speaks the hub's bridge protocol on `tcp://127.0.0.1:27990` (A) / `27991` (B). |
 | `runner/qdlab.py` | Launch, place, inject, stop. Only ever touches processes started from `copies/`. |
+| `bridge/labguard.cpp` | `labguard.dll`: loaded into each copy before it starts (on its main thread, ahead of the game's entry point). The copies never take the focus, activate their windows, confine or move the cursor, so you can keep working on the same PC while tests run; clicking a copy still gives it the focus. Blocked calls are counted in `copies/<X>/labguard.log`. `QD_LAB_GUARD=0` launches without it. MinHook comes from the Knights' Domain checkout next to the lab (`vendor/minhook`). |
 | `runner/rig.py` | Boot one copy or the pair into a new game. |
 | `runner/scenarios.py` | The co-op checks. Results go to `results/<time>.json`. |
 | `runner/setup.py` | One-time setup (copies, Dumper-7, SDK, Knights' Domain dev build, bridge). |
