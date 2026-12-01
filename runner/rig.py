@@ -35,9 +35,9 @@ LAG = {"latency_ms": 25, "jitter_ms": 25, "loss": 0.02}   # per direction: 50 to
 from bridge_client import Bridge  # noqa: E402
 
 BRIDGE_DLL = os.path.join(LAB, "bridge", "build", "Release", "qdbridge.dll")
-PORTS = {"A": 27990, "B": 27991, "C": 27992, "D": 27993}
+PORTS = {"A": 27990, "B": 27991, "C": 27992, "D": 27993, "E": 27994, "F": 27995, "G": 27996, "H": 27997}
 PROFILES = {"A": 1, "B": 2, "C": 3, "D": 4}
-KD_UDP_PORT = 27777
+KD_UDP_PORT = 27777 + 10 * qdlab.PAIR   # each parallel pair hosts on its own port
 
 
 def log(*a):
@@ -45,7 +45,7 @@ def log(*a):
 
 
 def connect(name, wait_s=60):
-    return Bridge.connect(f"tcp://127.0.0.1:{PORTS[name]}", wait_s=wait_s)
+    return Bridge.connect(f"tcp://127.0.0.1:{PORTS[qdlab.phys(name)]}", wait_s=wait_s)
 
 
 def wait_until(fn, timeout, step=1.0, what="condition"):
@@ -63,7 +63,7 @@ def wait_until(fn, timeout, step=1.0, what="condition"):
 
 
 def mod_args(name, role, join_port=None):
-    args = ["-qdcoop-transport=udp", f"-qdcoop-profile={PROFILES[name]}", f"-qdbridge-port={PORTS[name]}"]
+    args = ["-qdcoop-transport=udp", f"-qdcoop-profile={PROFILES[name]}", f"-qdbridge-port={PORTS[qdlab.phys(name)]}"]
     if role == "host":
         args += ["-qdcoop-autohost", f"-qdcoop-udp-port={KD_UDP_PORT}"]
     elif role == "join":
@@ -77,13 +77,13 @@ def start(name, role=None, join_port=None, load=False):
     if not load:
         # a new game in a used slot keeps parts of the old world: start every test from an empty save folder
         # (the copy's own Saved, never the owner's)
-        saves = os.path.join(qdlab.COPIES, name, "QueensDomain", "Saved", "SaveGames")
+        saves = os.path.join(qdlab.copy_dir(name), "QueensDomain", "Saved", "SaveGames")
         if os.path.isdir(saves):
             shutil.rmtree(saves)
     pid = qdlab.launch(name, mod_args(name, None if role == "later" else role, join_port))
     log(f"{name}: launched pid {pid}")
     time.sleep(5)   # the loader needs the process past its own start before LoadLibrary
-    dll = os.path.join(qdlab.COPIES, name, "qdbridge.dll")   # inject a copy so the build output never stays locked
+    dll = os.path.join(qdlab.copy_dir(name), "qdbridge.dll")   # inject a copy so the build output never stays locked
     shutil.copyfile(BRIDGE_DLL, dll)
     pdb = BRIDGE_DLL[:-4] + ".pdb"
     if os.path.isfile(pdb):   # for the hang watchdog's stack report

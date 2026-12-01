@@ -41,7 +41,7 @@ def owners_near(a, center, radius):
         except Exception:
             continue
         if sc.dist(pos, center) <= radius:
-            rows.append(f.get("owner"))
+            rows.append((f.get("tgt") if f.get("tgt") not in (None, "-") else f.get("owner")))   # whom it fights (1.6.16: the host runs it)
     return rows
 
 
@@ -131,7 +131,7 @@ def client_pulls_aggro(a, b, watch_s=25):
         for line in reversed(sc.kd_log_all("A")[-20:]):
             if "[edbg] E " in line:
                 f = dict(x.split("=", 1) for x in line.split() if "=" in x)
-                owner_seen.append(f.get("owner"))
+                owner_seen.append((f.get("tgt") if f.get("tgt") not in (None, "-") else f.get("owner")))
                 break
         time.sleep(1.2)
     b.exec("watch stop")

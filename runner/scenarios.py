@@ -2430,6 +2430,29 @@ def pick_groups(groups, only=None, rerun=None):
     return [[n for n in g if n in keep] for g in groups if any(n in keep for n in g)]
 
 
+def split_groups(groups, part):
+    """`part` "i/n": this runner's share of the groups when n runners (pairs) run the suite side by side. Groups stay
+    whole; the longest go first, each to the runner with the least work so far (times from the latest results)."""
+    i, n = (int(x) for x in part.split("/"))
+    secs = {}
+    res_dir = os.path.join(rig.LAB, "results")
+    for f in sorted(x for x in os.listdir(res_dir) if x.endswith(".json")):
+        try:
+            for name, r in json.load(open(os.path.join(res_dir, f), encoding="utf-8")).items():
+                if isinstance(r, dict) and r.get("seconds"):
+                    secs[name] = r["seconds"]
+        except Exception:
+            pass
+    cost = [60 + sum(secs.get(s, 120) for s in g) for g in groups]   # 60: booting the group's pair
+    load, mine = [0.0] * n, []
+    for gi in sorted(range(len(groups)), key=lambda k: -cost[k]):
+        k = min(range(n), key=lambda j: load[j])
+        load[k] += cost[gi]
+        if k == i:
+            mine.append(gi)
+    return [groups[gi] for gi in sorted(mine)]
+
+
 def pair_alive():
     """The pair from an earlier run is still up and connected (for --reuse)."""
     try:
@@ -2443,6 +2466,7 @@ USAGE = """usage: scenarios.py [name ...] | --suite <name> [--only a,b,...] [--r
   --rerun   run what did not PASS in an earlier results file (results/<time>.json)
   --reuse   the first group runs on the pair that is already up (when it is connected) instead of a fresh one
   --keep    leave the last pair running at the end (for --reuse next time)
+  --part    i/n: only this runner's share of the groups (runner/parallel.py runs n pairs side by side)
 suites: """
 
 
@@ -2454,7 +2478,7 @@ def main(argv):
 
     def opt(flag):
         return argv[argv.index(flag) + 1] if flag in argv else None
-    RESULTS_PATH = os.path.join(rig.LAB, "results", time.strftime("%Y%m%d-%H%M%S") + ".json")
+    RESULTS_PATH = os.path.join(rig.LAB, "results", time.strftime("%Y%m%d-%H%M%S") + (f"_p{rig.qdlab.PAIR}" if rig.qdlab.PAIR else "") + ".json")
     os.makedirs(os.path.dirname(RESULTS_PATH), exist_ok=True)
     print("results go to", RESULTS_PATH, flush=True)
     t_all = time.time()
@@ -2462,6 +2486,8 @@ def main(argv):
     if argv and argv[0] == "--suite":
         only = opt("--only").split(",") if opt("--only") else None
         groups = pick_groups(SUITES[argv[1]], only, opt("--rerun"))
+        if opt("--part"):
+            groups = split_groups(groups, opt("--part"))
         reuse = "--reuse" in argv and pair_alive()
         for gi, group in enumerate(groups):
             if group == ["lag"]:

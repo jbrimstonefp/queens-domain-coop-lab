@@ -18,8 +18,32 @@ def _sc():
     return scenarios
 
 
+def sync_id(g, log_name, name):
+    """The mod's sync id of one enemy on one copy (the same on every copy), from that copy's `kd elist` line."""
+    sc = _sc()
+    mark = len(sc.kd_log_all(log_name))
+    g.exec(f"kd elist {name}")
+    time.sleep(0.5)
+    for line in sc.kd_log_all(log_name)[mark:]:
+        if "[edbg] E " in line:
+            return line.split("[edbg] E ", 1)[1].split()[0]
+    return None
+
+
+def same_enemy_on_b(a, b, en):
+    """B's copy of the host's enemy `en`: by sync id (two of a kind side by side fooled a match by position)."""
+    sc = _sc()
+    want = sync_id(a, "A", en["name"])
+    cands = sorted((e for e in sc.enemies(b) if e["class"] == en["class"] and sc.dist(e["pos"], en["pos"]) < 1500),
+                   key=lambda e: sc.dist(e["pos"], en["pos"]))
+    for e in cands[:4]:
+        if want and sync_id(b, "B", e["name"]) == want:
+            return e
+    return cands[0] if cands and not want else None
+
+
 def owner_of(a, name):
-    """The owner ("P1"/"P2") and HP of one enemy on the host, by its host actor name."""
+    """The player ("P1"/"P2") one enemy fights on the host (its owner when it has no target) and its HP."""
     sc = _sc()
     mark = len(sc.kd_log_all("A"))
     a.exec(f"kd elist {name}")
@@ -27,7 +51,8 @@ def owner_of(a, name):
     for line in sc.kd_log_all("A")[mark:]:
         if "[edbg] E " in line:
             f = dict(x.split("=", 1) for x in line.split() if "=" in x)
-            return f.get("owner"), f.get("hp"), f.get("dead")
+            # since 1.6.16 the host runs every enemy near it and changes whom it fights (tgt), not its owner
+            return (f.get("tgt") if f.get("tgt") not in (None, "-") else f.get("owner")), f.get("hp"), f.get("dead")
     return None, None, None
 
 
@@ -153,7 +178,7 @@ def aggro_to_hitter(a, b, rounds=3):
         cur = next((e for e in sc.enemies(a) if e["name"] == en["name"]), None)
         if not cur or cur.get("dead") or not place_b_beside(a, b, cur["pos"], pa):
             continue
-        on_b = sc.match_enemy(b, cur, 600)
+        on_b = same_enemy_on_b(a, b, cur)
         if not on_b:
             continue
         for _ in range(3):

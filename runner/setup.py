@@ -63,11 +63,14 @@ def cmake_build(src, build, *defs):
 def step_copies(game=DEFAULT_GAME):
     if not os.path.isfile(os.path.join(game, qdlab.EXE_REL)):
         sys.exit(f"no Queen's Domain install at {game}")
-    a, b = os.path.join(qdlab.COPIES, "A"), os.path.join(qdlab.COPIES, "B")
+    a = os.path.join(qdlab.COPIES, "A")
     if not os.path.isdir(a):
         print("copying the game to", a, flush=True)
         shutil.copytree(game, a)
-    if not os.path.isdir(b):
+    others = [os.path.join(qdlab.COPIES, n) for n in "BCDEF"]   # C-F: the extra pairs of runner/parallel.py
+    for b in others:
+        if os.path.isdir(b):
+            continue
         for root, _, files in os.walk(a):
             rel = os.path.relpath(root, a)
             if rel.startswith("_localappdata") or rel.startswith(os.path.join("QueensDomain", "Saved")):
@@ -79,7 +82,7 @@ def step_copies(game=DEFAULT_GAME):
                     os.link(src, dst)
                 else:
                     shutil.copyfile(src, dst)
-    for c in (a, b):
+    for c in [a] + others:
         with open(os.path.join(c, "QueensDomain", "Binaries", "Win64", "steam_appid.txt"), "w") as f:
             f.write("1799840\n")
     print("copies ready")
@@ -166,7 +169,7 @@ def step_kd():
     cmake_build(os.path.join(KD_DIR, "src"), build, "-DQD_DEV_BUILD=ON", f"-DQD_SDK={sdk}")
     out = os.path.join(build, "Release")
     run([os.path.join(out, "qdnet_tests.exe")])
-    for c in ("A", "B"):
+    for c in [n for n in "ABCDEF" if os.path.isdir(os.path.join(qdlab.COPIES, n))]:   # every pair parallel.py may use
         w = os.path.join(qdlab.COPIES, c, "QueensDomain", "Binaries", "Win64")
         os.makedirs(os.path.join(w, "KnightsDomain"), exist_ok=True)
         shutil.copyfile(os.path.join(out, "xinput1_3.dll"), os.path.join(w, "xinput1_3.dll"))

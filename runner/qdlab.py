@@ -21,7 +21,18 @@ EXE_REL = os.path.join("QueensDomain", "Binaries", "Win64", "QueensDomain-Win64-
 # second monitor (DISPLAY1) origin and window size / slot per copy
 MON_X, MON_Y = 1920, 0
 WIN_W, WIN_H = 800, 450
-SLOTS = {"A": (0, 0), "B": (1, 0), "C": (0, 1), "D": (1, 1)}
+SLOTS = {"A": (0, 0), "B": (1, 0), "C": (0, 1), "D": (1, 1), "E": (2, 0), "F": (3, 0), "G": (2, 1), "H": (3, 1)}
+# Parallel runs: QD_PAIR=n (0-3) runs the logical copies A and B of the scenarios on the physical copies of pair n
+# (0: A/B, 1: C/D, 2: E/F, 3: G/H), with their own bridge and co-op ports; stop() then stops only that pair.
+PAIR = int(os.environ.get("QD_PAIR", "0") or 0)
+PARALLEL = "QD_PAIR" in os.environ   # pair 0 of a parallel run must not stop the other pairs either
+
+
+def phys(name):
+    """The physical copy behind a logical copy name of this runner's pair."""
+    if PAIR and name in ("A", "B"):
+        return "ABCDEFGH"[2 * PAIR + (name == "B")]
+    return name
 
 SETTINGS = """[/Script/Engine.GameUserSettings]
 bUseVSync=False
@@ -57,14 +68,14 @@ u32.ClipCursor.argtypes = [ctypes.c_void_p]
 
 
 def copy_dir(name):
-    d = os.path.join(COPIES, name)
+    d = os.path.join(COPIES, phys(name))
     if not os.path.isfile(os.path.join(d, EXE_REL)):
         sys.exit(f"no test copy {name} at {d}")
     return d
 
 
 def local_appdata(name):
-    return os.path.join(COPIES, name, "_localappdata")
+    return os.path.join(COPIES, phys(name), "_localappdata")
 
 
 def mod_saved(name, profile=1):
@@ -73,7 +84,7 @@ def mod_saved(name, profile=1):
 
 
 def window_pos(name):
-    cx, cy = SLOTS[name]
+    cx, cy = SLOTS[phys(name)]
     return MON_X + cx * (WIN_W + 20), MON_Y + 40 + cy * (WIN_H + 60)
 
 
@@ -155,9 +166,9 @@ def keep_logs(name):
             if f == "KnightsDomain.log":
                 os.makedirs(out, exist_ok=True)
                 stamp = _t.strftime("%Y%m%d-%H%M%S", _t.localtime(os.path.getmtime(os.path.join(root, f))))
-                shutil.copyfile(os.path.join(root, f), os.path.join(out, f"{stamp}_{name}.log"))
+                shutil.copyfile(os.path.join(root, f), os.path.join(out, f"{stamp}_{phys(name)}.log"))
     if os.path.isdir(out):
-        old = sorted(x for x in os.listdir(out) if x.endswith(f"_{name}.log"))
+        old = sorted(x for x in os.listdir(out) if x.endswith(f"_{phys(name)}.log"))
         for x in old[:-40]:
             os.remove(os.path.join(out, x))
 
@@ -314,6 +325,10 @@ def wait_gone(pids, timeout=30):
 
 
 def stop():
+    if PARALLEL:   # a parallel runner stops only its own pair
+        stop_copy("A")
+        stop_copy("B")
+        return
     pids = [pid for pid, _ in lab_pids()]
     for pid in pids:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
@@ -322,7 +337,7 @@ def stop():
 
 def stop_copy(name):
     """Kill only the copy started from copies/<name>."""
-    prefix = os.path.normcase(os.path.join(COPIES, name) + os.sep)
+    prefix = os.path.normcase(os.path.join(COPIES, phys(name)) + os.sep)
     pids = [pid for pid, path in lab_pids() if os.path.normcase(path).startswith(prefix)]
     for pid in pids:
         subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
